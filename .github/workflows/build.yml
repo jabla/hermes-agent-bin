@@ -576,7 +576,7 @@ jobs:
           from hermes_cli.main_tui_launch import _tui_node_bin
           from hermes_cli.venv_sync import check_runtime
           from pm.install import installed_package
-          from tools.mcp_tool_config import _managed_launcher, _resolve_stdio_command
+          from tools.mcp.config import _managed_launcher, _resolve_stdio_command
           root = Path("/opt/hermes-agent")
           venv_python = "/opt/hermes-agent/venv/bin/python"
           store = "/opt/hermes-agent/system-store/tools/"
@@ -638,7 +638,7 @@ jobs:
           # provider and gateway code asks for it.
           from pm import ensure_import
           for extra in ("anthropic", "edge-tts", "ddgs", "doc-extract", "feishu", "matrix",
-                        "dingtalk", "wecom", "teams", "google-chat"):
+                        "matrix-e2ee", "teams", "google-chat"):
               try:
                   ensure_import(extra)
               except Exception as exc:
