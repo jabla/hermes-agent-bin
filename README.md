@@ -14,7 +14,7 @@ Hermes goes to `/opt/hermes-agent`, the launcher to `/usr/bin/hermes`. Update wi
 
 ## Optional features
 
-Hermes cannot install optional Python packages into the root-owned tree, so the package ships these extras: `all`, `messaging`, `anthropic`, `edge-tts` (default TTS), `ddgs` (free web search), `doc-extract`, `keychain` (`hermes vault key migrate --to keychain`) and the gateways `feishu`, `matrix`, `dingtalk`, `wecom`, `teams` and `google-chat`. Open an issue if you need another one.
+Hermes cannot install optional Python packages into the root-owned tree, so the package ships these extras: `all`, `messaging`, `anthropic`, `edge-tts` (default TTS), `ddgs` (free web search), `doc-extract`, `keychain` (`hermes vault key migrate --to keychain`), `matrix-e2ee` (Matrix encryption) and the gateways `feishu`, `matrix`, `teams` and `google-chat`. Open an issue if you need another one.
 
 ### Browser tools
 
