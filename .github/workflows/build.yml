@@ -588,7 +588,6 @@ jobs:
           from hermes_cli.gateway import generate_systemd_unit, get_python_path
           from hermes_cli.main_tui_launch import _tui_node_bin
           from hermes_cli.venv_sync import check_runtime
-          from pm.install import installed_package
           from tools.mcp.transport import _managed_launcher, _resolve_stdio_command
           root = Path("/opt/hermes-agent")
           venv_python = "/opt/hermes-agent/venv/bin/python"
@@ -631,12 +630,6 @@ jobs:
           node = _tui_node_bin("node")
           if not node.startswith(store) or os.path.realpath(node) != os.path.realpath("/usr/bin/node"):
               problems.append(f"TUI node is {node}")
-          # pnpm installs upstream's JS workspaces; pm hands out the system one.
-          pnpm = installed_package("pnpm")
-          if pnpm is None or pnpm.binary is None or os.path.realpath(pnpm.binary) != os.path.realpath("/usr/bin/pnpm"):
-              problems.append(f"pm's pnpm is {pnpm}")
-          elif subprocess.run([str(pnpm.binary), "--version"], capture_output=True).returncode != 0:
-              problems.append(f"pm's pnpm {pnpm.binary} does not run")
           for command in ("npx", "uvx"):
               launcher = _managed_launcher(command)
               if not launcher or not launcher[0].startswith(store):
@@ -658,16 +651,24 @@ jobs:
                   problems.append(f"extra {extra}: {str(exc)[:200]}")
           if (Path.home() / ".hermes/tools").exists():
               problems.append("a per-user pm store was created")
+          # system-tools.py records the venv's extras as pm's selection.
+          from pm.install import venv_is_current
+          if not venv_is_current():
+              problems.append("pm finds the venv out of sync with its recorded selection")
           if problems:
               sys.exit("SMOKE-FAIL: " + "; ".join(problems))
-          print(f"SYSTEM-TOOLS-OK: node {node}, npx/uvx/pnpm run, children, cron and unit on the venv, extras installed")
+          print(f"SYSTEM-TOOLS-OK: node {node}, npx/uvx run, children, cron and unit on the venv, extras installed, venv current")
           PY
 
       - name: A plugin with Python dependencies is admitted (fresh non-root user)
         run: |
           set -euo pipefail
-          # Admission re-resolves core's uv.lock with the plugin as a
-          # workspace member, on the system uv (NousResearch/hermes-agent#143254).
+          # A dependency outside the venv: admission re-resolves core's
+          # uv.lock with the plugin as a workspace member, on the system uv
+          # (NousResearch/hermes-agent#143254). pm builds an environment with
+          # the venv's extras plus the plugin's. python-olm (matrix-e2ee) has
+          # no wheel: base-devel's make and gcc build it.
+          pacman -S --noconfirm --needed make gcc >/dev/null
           useradd -m plugin
           runuser -u plugin -- bash -euo pipefail <<'SH'
           dir="$HOME/.hermes/plugins/depcheck"
@@ -687,10 +688,10 @@ jobs:
           name = "hermes-depcheck"
           version = "0.1.0"
           requires-python = ">=3.11"
-          dependencies = ["aiohttp>=3.9,<4"]
+          dependencies = ["inflection>=0.5"]
           EOF
           printf 'def register(ctx):\n    pass\n' > "$dir/__init__.py"
-          if ! out=$(timeout 300 hermes plugins enable depcheck 2>&1); then
+          if ! out=$(timeout 900 hermes plugins enable depcheck 2>&1); then
             printf '%s\n' "$out" | tail -n 15
             echo "SMOKE-FAIL: hermes plugins enable refused a plugin with a Python dependency on $(uv --version)"
             exit 1
@@ -700,7 +701,59 @@ jobs:
             echo "SMOKE-FAIL: depcheck is not listed as enabled: ${row:-no row}"
             exit 1
           fi
-          echo "SMOKE-OK: plugin with a Python dependency admitted on $(uv --version)"
+          # The gateway unit's bootstrap selects that environment.
+          if ! out=$(/opt/hermes-agent/venv/bin/python -I -c 'import sys; sys.path.insert(0, "/opt/hermes-agent"); import hermes_bootstrap, inflection, anthropic, edge_tts, ddgs, keyring, lark_oapi, mautrix, olm, telegram' 2>&1); then
+            printf '%s\n' "$out" | tail -n 5
+            echo "SMOKE-FAIL: the environment built for depcheck lacks its dependency or the venv's extras"
+            exit 1
+          fi
+          echo "SMOKE-OK: plugin with a Python dependency admitted on $(uv --version), the venv's extras kept"
+          SH
+
+      - name: A plugin without Python dependencies keeps the venv (fresh non-root user)
+        run: |
+          set -euo pipefail
+          # Every plugin install syncs pm's selection. Without the one
+          # system-tools.py records, pm built a core-only environment that
+          # every later start ran instead of the venv.
+          useradd -m plain
+          runuser -u plain -- bash -euo pipefail <<'SH'
+          repo="$HOME/plaincheck"
+          mkdir "$repo"
+          cat > "$repo/plugin.yaml" <<'EOF'
+          name: plaincheck
+          label: Plaincheck
+          kind: standalone
+          version: 0.1.0
+          description: smoke plugin without Python dependencies
+          requires_hermes: ">=0.22.0"
+          provides_tools: []
+          provides_hooks: []
+          EOF
+          printf 'def register(ctx):\n    pass\n' > "$repo/__init__.py"
+          git -C "$repo" init -q
+          git -C "$repo" add -A
+          git -C "$repo" -c user.name=smoke -c user.email=smoke@localhost commit -qm plaincheck
+          if ! out=$(timeout 300 hermes plugins install "file://$repo" --enable 2>&1); then
+            printf '%s\n' "$out" | tail -n 15
+            echo "SMOKE-FAIL: hermes plugins install refused a plugin without Python dependencies"
+            exit 1
+          fi
+          row=$(hermes plugins list 2>&1 | grep -F plaincheck || true)
+          if [[ $row != *enabled* || $row == *'not enabled'* ]]; then
+            echo "SMOKE-FAIL: plaincheck is not listed as enabled: ${row:-no row}"
+            exit 1
+          fi
+          if built=$(compgen -G "$HOME/.hermes/installs/*/environments/*"); then
+            echo "SMOKE-FAIL: the plugin install built an environment: $built"
+            exit 1
+          fi
+          if ! out=$(/opt/hermes-agent/venv/bin/python -I -c 'import sys; sys.path.insert(0, "/opt/hermes-agent"); import hermes_bootstrap, edge_tts, telegram' 2>&1); then
+            printf '%s\n' "$out" | tail -n 5
+            echo "SMOKE-FAIL: after the plugin install the gateway unit's bootstrap lacks the venv's extras"
+            exit 1
+          fi
+          echo "SMOKE-OK: a plugin without Python dependencies leaves the venv in use"
           SH
 
       - name: Processes without the launcher get its environment

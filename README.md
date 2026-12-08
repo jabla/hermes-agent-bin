@@ -48,7 +48,7 @@ Run hermes as your own user to keep the tree clean.
 - `keep-venv-interpreter.patch`: processes Hermes starts (cron scripts, the gateway service) run on the package's venv, not on a Python from Hermes' tool store.
 - `release-date-from-stamp.patch`: `hermes --version` and the banners show the release's date (upstream [#135223](https://github.com/NousResearch/hermes-agent/pull/135223)).
 - `system-browser-fallback.patch`: the browser tools fall back to a system browser (see [Browser tools](#browser-tools)).
-- Hermes' tool store links the system's `node`, `npm`, `pnpm`, `ffmpeg`, `ripgrep`, `python` and `uv` from the package's dependencies instead of downloading them. Processes Hermes starts get this node and npm first on `PATH`, ahead of nvm or volta, as upstream does with its downloaded tools.
+- Hermes' tool store links the system's `node`, `npm`, `ffmpeg`, `ripgrep`, `python` and `uv` from the package's dependencies instead of downloading them. Processes Hermes starts get this node and npm first on `PATH`, ahead of nvm or volta, as upstream does with its downloaded tools.
 
 ## Bugs
 

@@ -8,7 +8,7 @@ Two modes:
     PR. Never commits to main directly.
 
 A bump also lists the optional-dependency extras that changed upstream,
-against the --extra lists PKGBUILD installs, and moves the pnpm the build
+against the _extras list PKGBUILD installs, and moves the pnpm the build
 downloads to upstream's pin (pm/lock.json).
 
 Exits 0 without changes when PKGBUILD already tracks the latest upstream tag.
@@ -32,8 +32,8 @@ import urllib.request
 
 REPO = "NousResearch/hermes-agent"
 SHA_RE = re.compile(r"^sha256sums=\('([0-9a-f]{64})'", re.M)
-# The extras build() installs: every `--extra a,b,c` in PKGBUILD.
-EXTRA_ARG_RE = re.compile(r"--extra[ =]([\w.,-]+)")
+# The extras build() installs: `_extras=a,b,c` in PKGBUILD.
+EXTRAS_RE = re.compile(r"^_extras=([\w.,-]+)$", re.M)
 # An extra that pulls in others: "hermes-agent[a,b]".
 SELF_REF_RE = re.compile(r"hermes-agent\s*\[([^\]]*)\]")
 
@@ -221,7 +221,7 @@ def installed_extras(extras: dict[str, list[str]], selected: set[str]) -> set[st
 
 def extras_report(pkgbuild: str, cur_tag: str, tag: str) -> list[str]:
     """What changed in upstream's extras between cur_tag and tag that the
-    package has to follow: PKGBUILD installs a fixed --extra list and smoke
+    package has to follow: PKGBUILD installs a fixed _extras list and smoke
     imports a fixed set, so a new or changed extra goes unnoticed otherwise.
     Best effort: a failed lookup warns and never blocks the bump."""
     try:
@@ -229,12 +229,12 @@ def extras_report(pkgbuild: str, cur_tag: str, tag: str) -> list[str]:
     except Exception as exc:
         print(f"::warning::extras check skipped: {exc}")
         return []
-    selected = {name for m in EXTRA_ARG_RE.finditer(pkgbuild)
+    selected = {name for m in EXTRAS_RE.finditer(pkgbuild)
                 for name in m.group(1).split(",") if name}
     installed = installed_extras(new, selected)
     lines = []
     for name in sorted(selected - new.keys()):
-        lines.append(f"`{name}` is in PKGBUILD's --extra list but gone upstream: "
+        lines.append(f"`{name}` is in PKGBUILD's _extras but gone upstream: "
                      "the build fails until it is removed")
     for name in sorted(new.keys() - old.keys()):
         state = "installed" if name in installed else "not installed"
@@ -368,7 +368,7 @@ def main() -> int:
     if pnpm_move:
         body += f"\n\nFollows upstream's {pnpm_move} (pm/lock.json)."
     if extras:
-        body += ("\n\n**Extras changed upstream** (follow them in the `--extra` lists of "
+        body += ("\n\n**Extras changed upstream** (follow them in `_extras` of "
                  "PKGBUILD and the extras that smoke imports):\n"
                  + "\n".join(f"- {line}" for line in extras))
     r = gh(["pr", "create", "--base", "main", "--head", branch,
