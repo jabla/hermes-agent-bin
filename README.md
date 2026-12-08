@@ -10,7 +10,7 @@ The source package [hermes-agent](https://aur.archlinux.org/packages/hermes-agen
 yay -S hermes-agent-bin
 ```
 
-Hermes goes to `/opt/hermes-agent`, the launcher to `/usr/bin/hermes`. Update with your AUR helper, not `hermes update`. After an update, restart a running gateway: `hermes gateway restart`.
+Hermes goes to `/opt/hermes-agent`, the launcher to `/usr/bin/hermes`. Update with your AUR helper, not `hermes update`. After an update, pacman restarts running Hermes services: a gateway once its running work is done, `hermes serve` and `hermes dashboard` services at once. Restart a gateway started in a terminal yourself.
 
 ## Optional features
 

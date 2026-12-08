@@ -387,6 +387,19 @@ jobs:
           pacman -T "hermes-agent=${ver%-*}"
           echo "SMOKE-OK: provides hermes-agent=${ver%-*}"
 
+      # pacman runs the hook in containers and chroots too, where no systemd
+      # manages services. There it must succeed without output.
+      - name: The service restart hook is silent without systemd
+        run: |
+          set -euo pipefail
+          script=/usr/share/libalpm/scripts/hermes-agent-gateway-restart
+          grep -qxF "Exec = $script" /usr/share/libalpm/hooks/hermes-agent-gateway.hook
+          if ! out=$("$script" 2>&1) || [ -n "$out" ]; then
+            echo "SMOKE-FAIL: $script without systemd: '$out'"
+            exit 1
+          fi
+          echo "SMOKE-OK: the service restart hook is installed and silent without systemd"
+
       # Users cannot write bytecode into the root-owned /opt, so a module
       # without a valid .pyc from the package compiles again on every start.
       # First step after the install: a root import could write missing ones.
@@ -576,7 +589,7 @@ jobs:
           from hermes_cli.main_tui_launch import _tui_node_bin
           from hermes_cli.venv_sync import check_runtime
           from pm.install import installed_package
-          from tools.mcp.config import _managed_launcher, _resolve_stdio_command
+          from tools.mcp.transport import _managed_launcher, _resolve_stdio_command
           root = Path("/opt/hermes-agent")
           venv_python = "/opt/hermes-agent/venv/bin/python"
           store = "/opt/hermes-agent/system-store/tools/"
