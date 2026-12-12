@@ -36,16 +36,13 @@ NAME = "hermes-agent"
 PKGDESC = "Locally-run AI agent with tool use, web browsing, and automation"
 REPO = "https://github.com/jabla/hermes-agent-bin"
 ABOUT = ("Builds Hermes Agent from the upstream release tag into /opt/hermes-agent. "
-         "Upstream pins a large, partly native Python dependency set; uv's "
-         "relocatable venv keeps the packaged environment usable after makepkg "
-         "moves it under /opt.")
+         "Upstream pins a large, partly native Python dependency set. uv's "
+         "relocatable venv keeps it usable after makepkg moves it under /opt.")
 # The source package is built on the user's machine, not in CI.
 EDITS = [
     (r"--source ci\b", "--source aur"),         # the install stamp's provenance
-    (r" \(and aur/PKGBUILD\)", ""),             # the source package has no aur/
 ]
-# The author of every commit made from this repository in the AUR repository:
-# aur-sync's CI identity and the maintainer's own pushes.
+# The author of every commit made from this repository in the AUR repository.
 OWN_EMAIL = "jabla@users.noreply.github.com"
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent

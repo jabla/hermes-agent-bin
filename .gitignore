@@ -1,8 +1,8 @@
 src/
 pkg/
 *.pkg.tar
-*.pkg.tar.zst
 *.tar.zst
 *.tar.gz
+*.tgz
 __pycache__/
 *.pyc

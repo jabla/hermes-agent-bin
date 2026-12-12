@@ -8,7 +8,7 @@ Two modes:
     PR. Never commits to main directly.
 
 A bump also lists the optional-dependency extras that changed upstream,
-against the _extras list PKGBUILD installs, and moves the pnpm the build
+against the _extras list PKGBUILD installs. It moves the pnpm the build
 downloads to upstream's pin (pm/lock.json).
 
 Exits 0 without changes when PKGBUILD already tracks the latest upstream tag.
@@ -110,24 +110,12 @@ def vercmp(a: str, b: str) -> int:
     return int(r.stdout)
 
 
-def next_pkgrel(version: str, cur_version: str, cur_pkgrel: str) -> int:
-    """pkgrel for a new upstream tag that builds `version`.
-
-    A new version starts at 1. A new tag with the same version (upstream
-    re-tagged a release) needs pkgrel+1: with pkgrel=1 again, the release tag
-    v<pkgver>-1 already exists, the release job skips and the new build never
-    reaches the AUR. An older version means the release name was misparsed or
-    upstream moved "latest" back; publishing it would downgrade users.
-    """
-    order = vercmp(version, cur_version)
-    if order > 0:
-        return 1
-    if order < 0:
-        sys.exit(f"upstream version {version} is older than PKGBUILD pkgver "
-                 f"{cur_version}; refusing to downgrade (check the release name)")
-    if not cur_pkgrel.isdigit():
-        sys.exit(f"cannot increment non-integer pkgrel {cur_pkgrel!r}")
-    return int(cur_pkgrel) + 1
+def require_newer(version: str, cur_version: str):
+    """Stop unless `version` is newer than PKGBUILD's pkgver. An older one
+    means upstream moved "latest" back. Publishing it would downgrade users."""
+    if vercmp(version, cur_version) <= 0:
+        sys.exit(f"upstream version {version} is not newer than PKGBUILD pkgver "
+                 f"{cur_version}: refusing the bump")
 
 
 def edit_pkgbuild(path: str, tag: str, version: str, commit: str, checksum: str,
@@ -154,14 +142,12 @@ def starts_line(text: str, prefix: str) -> bool:
 
 
 def edit_aur_pkgbuild(path: str, version: str, pkgrel: int):
-    """Edit the AUR wrapper PKGBUILD (no _pkgver_tag/_commit; source URL is
-    variable-driven and follows pkgver/pkgrel automatically).
+    """Edit the AUR wrapper PKGBUILD (no _pkgver_tag/_commit: its source URL
+    follows pkgver/pkgrel).
 
-    Deliberately does NOT touch sha256sums: the wrapper's source is the
-    release ARTIFACT, whose sha only exists AFTER the CI build. The
-    post-release sync job computes the real artifact sha and injects it —
-    writing the upstream source-tarball sha here would break `yay -S`
-    checksums on the first automated bump."""
+    Leaves sha256sums alone: the wrapper downloads the release asset, whose
+    sha256 exists only after the CI build. scripts/aur-wrapper.py pins it
+    when the wrapper goes to the AUR."""
     pkg = open(path).read()
     pkg = re.sub(r"(?m)^pkgver=.*$", f"pkgver={version}", pkg)
     pkg = re.sub(r"(?m)^pkgrel=.*$", f"pkgrel={pkgrel}", pkg)
@@ -172,17 +158,16 @@ def edit_aur_pkgbuild(path: str, version: str, pkgrel: int):
 
 
 def require_non_root():
-    """makepkg refuses to run as root — fail before anything is written."""
+    """makepkg refuses to run as root. Fail before anything is written."""
     if os.geteuid() == 0:
         sys.exit(
             "refusing to run as root: makepkg (used to regenerate aur/.SRCINFO) "
-            "will not run as root. Run this script as an unprivileged user — "
-            "see the 'bump' job in .github/workflows/build.yml."
+            "will not run as root. Run this script as an unprivileged user "
+            "(see the 'bump' job in .github/workflows/build.yml)."
         )
 
 
 def regen_srcinfo(aur_dir: str):
-    require_non_root()
     r = run(["makepkg", "--printsrcinfo"], cwd=aur_dir)
     if r.returncode != 0:
         print("makepkg --printsrcinfo failed:", r.stderr)
@@ -266,22 +251,12 @@ def main() -> int:
 
     require_non_root()
 
-    rel = api(f"/repos/{REPO}/releases/latest")
-    tag = rel["tag_name"]
-    # Up to v0.21.5 upstream tagged by date and named releases "Hermes Agent
-    # v0.21.3 (v2026.9.14)"; since v0.21.6 the tag is the version itself and
-    # the name reads "Hermes Agent v0.21.6". Take the first vX.Y.Z in the name
-    # that is not the date tag, whatever order upstream uses.
-    date_tag = re.fullmatch(r"v(\d{4}\.\d+\.\d+(?:\.\d+)?)", tag)
-    candidates = [v for v in re.findall(r"\bv(\d+\.\d+\.\d+)\b", rel.get("name") or "")
-                  if not (date_tag and date_tag.group(1).startswith(v))]
-    if not candidates:
-        print(f"cannot parse version from release name: {rel.get('name')!r}")
+    tag = api(f"/repos/{REPO}/releases/latest")["tag_name"]
+    m = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
+    if not m:
+        print(f"cannot parse a version from the release tag {tag!r}")
         return 2
-    version = candidates[0]
-    if not date_tag and tag != f"v{version}":
-        print(f"release name {rel.get('name')!r} does not match its tag {tag}")
-        return 2
+    version = m.group(1)
 
     pkg = open("PKGBUILD").read()
     cur_tag = re.search(r"(?m)^_pkgver_tag=(.+)$", pkg).group(1)
@@ -289,9 +264,7 @@ def main() -> int:
         print(f"PKGBUILD already at latest tag {tag}, nothing to do")
         return 0
     cur_version = re.search(r"(?m)^pkgver=(.+)$", pkg).group(1)
-    cur_pkgrel = re.search(r"(?m)^pkgrel=(.+)$", pkg).group(1)
-    pkgrel = next_pkgrel(version, cur_version, cur_pkgrel)
-    full_version = version if pkgrel == 1 else f"{version}-{pkgrel}"
+    require_newer(version, cur_version)
 
     ref = api(f"/repos/{REPO}/git/refs/tags/{tag}")
     obj = ref["object"]
@@ -301,8 +274,7 @@ def main() -> int:
 
     tarball = fetch(f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz")
     checksum = hashlib.sha256(tarball).hexdigest()
-    print(f"upstream tag={tag} version={version} pkgrel={pkgrel} commit={commit} "
-          f"sha256={checksum}")
+    print(f"upstream tag={tag} version={version} commit={commit} sha256={checksum}")
     pnpm_version, pnpm_sums = pnpm_pin(tarball)
     cur_pnpm = PNPM_VAR_RE.search(pkg).group(1)
     pnpm_move = f"pnpm pin {cur_pnpm} -> {pnpm_version}" if pnpm_version != cur_pnpm else ""
@@ -330,9 +302,9 @@ def main() -> int:
         print(f"PR for {tag} already open ({pr['url']}): {r.stdout.strip()}")
         return 0
 
-    edit_pkgbuild("PKGBUILD", tag, version, commit, checksum, pkgrel)
+    edit_pkgbuild("PKGBUILD", tag, version, commit, checksum, 1)
     edit_pnpm("PKGBUILD", pnpm_version, pnpm_sums)
-    edit_aur_pkgbuild("aur/PKGBUILD", version, pkgrel)
+    edit_aur_pkgbuild("aur/PKGBUILD", version, 1)
     regen_srcinfo("aur")
     # The AUR source package follows PKGBUILD (scripts/source-package.py).
     r = run([sys.executable, "-I", "scripts/source-package.py"])
@@ -345,17 +317,17 @@ def main() -> int:
     push_url = f"https://x-access-token:{os.environ['GH_TOKEN']}@github.com/{gh_repo}.git"
 
     # -B (not -b): a previous run may have left the branch behind after
-    # failing further down, and re-runs must not die on "branch exists".
+    # failing further down. Re-runs must not die on "branch exists".
     run(["git", "checkout", "-B", branch])
     run(["git", "config", "user.email", "jabla@users.noreply.github.com"])
     run(["git", "config", "user.name", "hermes-agent-bin CI"])
     run(["git", "add", "PKGBUILD", "aur/PKGBUILD", "aur/.SRCINFO", "aur-source"])
-    r = run(["git", "commit", "-m", f"chore: bump to {tag} (v{full_version})"])
+    r = run(["git", "commit", "-m", f"chore: bump to {tag}"])
     if r.returncode != 0:
         print("commit failed:", r.stderr)
         return 1
     # --force: this branch is owned by the bump job and only ever carries this
-    # one bump commit; retries after a partial run must be able to reset it.
+    # one bump commit. Retries after a partial run must be able to reset it.
     # No -u: it would store the token-bearing push URL in .git/config.
     r = run(["git", "push", "--force", push_url, f"HEAD:{branch}"])
     if r.returncode != 0:
@@ -364,7 +336,8 @@ def main() -> int:
 
     body = (f"Automated bump to upstream [release {tag}]"
             f"(https://github.com/{REPO}/releases/tag/{tag}).\n\n"
-            "Build, smoke and wrapper run as required checks; auto-merge after green.")
+            "Build, smoke and wrapper run as required checks. Auto-merge follows "
+            "once they pass.")
     if pnpm_move:
         body += f"\n\nFollows upstream's {pnpm_move} (pm/lock.json)."
     if extras:
@@ -372,7 +345,7 @@ def main() -> int:
                  "PKGBUILD and the extras that smoke imports):\n"
                  + "\n".join(f"- {line}" for line in extras))
     r = gh(["pr", "create", "--base", "main", "--head", branch,
-            "--title", f"chore: bump to {tag} (v{full_version})",
+            "--title", f"chore: bump to {tag}",
             "--body", body])
     if r.returncode != 0:
         print("pr create failed:", r.stderr)
