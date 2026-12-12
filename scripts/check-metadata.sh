@@ -1,11 +1,11 @@
 #!/bin/bash
 # Fail when PKGBUILD (built and smoke-tested in CI) and aur/PKGBUILD (what AUR
 # users install) disagree on the metadata that ends up in the installed
-# package. pkgdesc, makedepends, options and sources differ on purpose.
+# package. makedepends and the sources differ on purpose.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-fields='pkgver|pkgrel|url|arch|license|depends|optdepends|provides|conflicts|replaces'
+fields='pkgdesc|pkgver|pkgrel|url|arch|license|depends|optdepends|provides|conflicts|replaces|options'
 extract() {
   (cd "$1" && makepkg --printsrcinfo) |
     sed -nE "s/^\t(${fields}) = /\1 = /p" | sort

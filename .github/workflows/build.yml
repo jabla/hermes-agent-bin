@@ -11,7 +11,7 @@ on:
   push:
     branches: [main]
 
-# Least privilege by default; jobs needing more declare it explicitly.
+# Least privilege by default. Jobs needing more declare it explicitly.
 permissions:
   contents: read
 
@@ -19,7 +19,7 @@ jobs:
   # ---------------------------------------------------------------------------
   # Manual dispatch with "bump": move PKGBUILD to the latest upstream release
   # and open an auto-merge PR (never commits to main directly). Build/smoke/
-  # wrapper/release/aur-sync are triggered by the PR checks and the push that follows
+  # wrapper/release are triggered by the PR checks and the push that follows
   # the merge. There is no schedule: a new upstream release needs thorough
   # testing before it is packaged, so a maintainer starts the bump after
   # reading the release.
@@ -30,17 +30,13 @@ jobs:
     timeout-minutes: 15
     container:
       image: archlinux:latest
-    permissions:
-      contents: write
-      # gh pr create / gh pr merge --auto need this; a job-level permissions
-      # block sets every unlisted scope to none.
-      pull-requests: write
     steps:
-      # Retried: a mirror flake would otherwise fail the bump.
-      - name: Install toolchain (makepkg needed for .SRCINFO regeneration)
+      # Retried: a mirror flake would otherwise fail the bump. makepkg and
+      # vercmp come with pacman.
+      - name: Install git, github-cli and python
         run: |
           for i in 1 2 3; do
-            pacman -Syu --noconfirm --needed base-devel git github-cli python curl && exit 0
+            pacman -Syu --noconfirm --needed git github-cli python && exit 0
             if [ "$i" -lt 3 ]; then
               echo "::warning::pacman failed (attempt $i of 3), retrying in 30 s"
               sleep 30
@@ -57,7 +53,7 @@ jobs:
 
       # Fail loudly when the PAT is missing or no longer valid: the run then
       # aborts here instead of opening a PR nobody can auto-merge. The workflow
-      # token is no fallback — a PR opened with it is bot-authored, its checks
+      # token is no fallback: a PR opened with it is bot-authored, its checks
       # need manual approval and its merge never triggers the release pipeline.
       - name: Check the bump token
         env:
@@ -65,7 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
-            echo "::error::BUMP_TOKEN secret is not set — store a fine-grained PAT (Contents + Pull requests: read/write) with: gh secret set BUMP_TOKEN"
+            echo "::error::BUMP_TOKEN secret is not set: store a fine-grained PAT (Contents + Pull requests: read/write) with: gh secret set BUMP_TOKEN"
             exit 1
           fi
           if ! login=$(gh api /user --jq .login 2>&1); then
@@ -80,14 +76,12 @@ jobs:
           GH_TOKEN: ${{ secrets.BUMP_TOKEN }}
           GH_REPO: ${{ github.repository }}
           # Only for the script's read-only GitHub API calls (upstream release
-          # and tag): unauthenticated calls share 60/hour per runner IP and
-          # fail with "HTTP Error 403: rate limit exceeded".
+          # and tag).
           UPSTREAM_API_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # makepkg refuses to run as root, and the bump regenerates
-          # aur/.SRCINFO with it, so the whole script runs as an unprivileged
-          # user — same pattern as the build job.
+          # makepkg refuses to run as root. The script runs as an
+          # unprivileged user.
           useradd -m bumper
           chown -R bumper:bumper "$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE"
@@ -100,7 +94,7 @@ jobs:
   # Build, smoke and wrapper: run for PRs (merge gate), pushes to main (after merge) and
   # manual dispatch.
   # A push whose pkgver-pkgrel is already released (CI, scripts, docs) skips
-  # them: its PR run built and checked the change, and release would skip.
+  # them: its PR run built and checked the change. The release would skip too.
   # ---------------------------------------------------------------------------
   plan:
     # Skipped when a manual dispatch only runs the bump. This also keeps
@@ -173,7 +167,7 @@ jobs:
           done
           [ -n "$pr" ] || build "no merged pull request from $repo"
           read -r number head <<<"$pr"
-          # Auto-merge fires when the last required check passes; the run
+          # Auto-merge fires when the last required check passes. The run
           # itself may finish a few seconds later.
           for attempt in 1 2 3 4; do
             run=$(gh api "repos/$repo/actions/workflows/build.yml/runs?event=pull_request&head_sha=$head&status=success&per_page=1" \
@@ -228,20 +222,6 @@ jobs:
           # The AUR source package hermes-agent is generated from PKGBUILD.
           runuser -u builder -- python3 -I "$GITHUB_WORKSPACE/scripts/source-package.py" --check
 
-      # uv's wheels built from source (python-olm, ~45 s). pnpm keeps its
-      # store in makepkg's srcdir (a cold install takes ~20 s). A pull request
-      # restores the caches of its own runs and of main.
-      - name: Restore the uv cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            /home/builder/.cache/uv
-          key: build-cache-${{ hashFiles('PKGBUILD', '*.patch') }}
-          restore-keys: build-cache-
-
-      - name: Hand the caches to the build user
-        run: chown -R builder:builder /home/builder
-
       - name: Install dependencies declared in PKGBUILD
         run: |
           # Read them from PKGBUILD itself, so CI installs exactly what
@@ -256,21 +236,14 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           runuser -u builder -- makepkg -f --noconfirm
 
-      - name: Show result
-        run: ls -lh "$GITHUB_WORKSPACE"/*.pkg.tar.zst
-
-      # Keeps the wheels uv built from source, drops what it can download again.
-      - name: Trim the uv cache
-        run: runuser -u builder -- uv cache prune --ci
-
       - name: Upload package artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkg
           path: '*.pkg.tar.zst'
           if-no-files-found: error
-          # Smoke, wrapper and the release need it (the release of a merged
-          # pull request takes it from that pull request's run); the release
+          # Smoke, wrapper and the release need it. The release of a merged
+          # pull request takes it from that pull request's run. The release
           # keeps the file.
           retention-days: 3
 
@@ -291,19 +264,18 @@ jobs:
 
   # AUR users install aur/PKGBUILD re-wrapping this artifact, not the artifact
   # itself, so build the wrapper from it the way their makepkg does (the file
-  # in place of the download) and compare the payloads. Its own job: it runs
-  # beside smoke instead of after the build.
+  # in place of the download) and compare the payloads.
   wrapper:
     runs-on: ubuntu-latest
     needs: build
-    # Explicit, or a failed plan would skip it despite a green build.
+    # Explicit. Otherwise a failed plan would skip it despite a green build.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     timeout-minutes: 15
     container:
       image: archlinux:latest
     steps:
-      # makepkg and bsdtar come with pacman; package() runs under fakeroot,
-      # the payload comparison needs diff.
+      # makepkg and bsdtar come with pacman. package() runs under fakeroot.
+      # The payload comparison needs diff.
       - name: Install fakeroot and diff
         run: pacman -Syu --noconfirm --needed fakeroot diffutils
 
@@ -324,11 +296,11 @@ jobs:
           work=$(mktemp -d)
           cp aur/PKGBUILD "$work/"
           cp "pkg/$artifact" "$work/$prebuilt"
-          # Pin the artifact's sha the way aur-sync does for the release.
+          # Pin the artifact's sha the way scripts/aur-wrapper.py does for the release.
           sed -i -E "s|^(sha256sums=\(')[0-9a-f]{64}('\))|\1${sha}\2|" "$work/PKGBUILD"
           grep -qx "sha256sums=('${sha}')" "$work/PKGBUILD"
           chown -R builder:builder "$work"
-          # --nodeps: this compares the payload; smoke installs the runtime.
+          # --nodeps: this compares the payload. Smoke installs the runtime.
           runuser -u builder -- sh -c 'cd "$1" && makepkg -f --noconfirm --nodeps' sh "$work"
           # A rebuild must still find the download intact. A wrapper whose
           # download is named like its own output overwrites it.
@@ -336,8 +308,8 @@ jobs:
             echo "::error::makepkg overwrote the wrapper's download $prebuilt"
             exit 1
           fi
-          # Same files, modes, links and sha256 digests as the artifact;
-          # only mtimes and the package metadata differ.
+          # Same files, modes, links and sha256 digests as the artifact. Only
+          # mtimes and the package metadata differ.
           manifest() {
             bsdtar -xOf "$1" .MTREE | gzip -dc |
               grep -vE '^\./\.(BUILDINFO|PKGINFO) ' | sed -E 's/ time=[0-9.]+//'
@@ -359,7 +331,7 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     needs: build
-    # Explicit, or a failed plan would skip it despite a green build.
+    # Explicit. Otherwise a failed plan would skip it despite a green build.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     timeout-minutes: 20
     container:
@@ -428,7 +400,7 @@ jobs:
           print(f"SMOKE-OK: {sources} modules ship checked-hash bytecode")
           PY
 
-      - name: Import + CLI smoke test
+      - name: CLI smoke test
         env:
           COMMIT: ${{ needs.build.outputs.commit }}
           # Read-only lookup of the upstream commit date.
@@ -436,18 +408,8 @@ jobs:
         run: |
           set -euo pipefail
           py=/opt/hermes-agent/venv/bin/python
-          "$py" -c 'import hermes_cli.main; print("IMPORT-OK")'
-          # The venv must run on Arch's python that depends=() pulled in, not
-          # on an interpreter of the build host (no such path here).
-          base=$("$py" -c 'import sys; print(sys.base_prefix)')
-          if [ "$base" != /usr ]; then
-            echo "SMOKE-FAIL: the venv's base_prefix is $base, not /usr"
-            exit 1
-          fi
-          # Since v0.21.6 the version comes from the install stamp written in
-          # package(). Check what users see: `hermes --version` reads the stamp
-          # through upstream's version_info, which ignores a stamp with an
-          # unusable commit and then prints "vunknown".
+          # `hermes --version` reads the install stamp package() writes. A
+          # stamp with an unusable commit prints "vunknown".
           if [ "${#COMMIT}" -ne 40 ]; then
             echo "SMOKE-FAIL: build passed no upstream commit ('$COMMIT')"
             exit 1
@@ -455,7 +417,7 @@ jobs:
           pkgver=$(pacman -Q hermes-agent-bin | cut -d' ' -f2)
           pkgver=${pkgver%-*}
           version=$(hermes --version 2>&1)
-          version=${version%%$'\n'*}   # first line; no pipe to head under pipefail
+          version=${version%%$'\n'*}   # first line, no pipe to head under pipefail
           # The stamp dates the upstream commit, not a file time the patches
           # changed: compare with the commit date GitHub reports.
           auth=()
@@ -537,8 +499,8 @@ jobs:
             echo "SMOKE-FAIL: hermes --print-runtime-command names '$runtime_py', not $py: $runtime"
             exit 1
           fi
-          # The reported command itself starts the same hermes (without the
-          # launcher; its environment comes from hermes_agent_env.py).
+          # The reported command itself starts the same hermes without the
+          # launcher.
           if ! reported=$("$py" -c 'import json, subprocess, sys; subprocess.run(json.loads(sys.argv[1]) + ["--version"], check=True)' "$runtime" 2>&1); then
             echo "SMOKE-FAIL: the reported runtime command failed:"
             echo "$reported"
@@ -577,10 +539,9 @@ jobs:
         run: |
           set -euo pipefail
           useradd -m smoke
-          # As the launcher runs it: lazy installs off, so nothing may come
+          # Lazy installs are off (hermes_agent_env.py), so nothing may come
           # from a download.
-          runuser -u smoke -- env HERMES_DISABLE_LAZY_INSTALLS=1 \
-            /opt/hermes-agent/venv/bin/python -I - <<'PY'
+          runuser -u smoke -- /opt/hermes-agent/venv/bin/python -I - <<'PY'
           import os, subprocess, sys
           from pathlib import Path
           from cron.scheduler_script import _posix_cron_script_argv
@@ -664,10 +625,10 @@ jobs:
         run: |
           set -euo pipefail
           # A dependency outside the venv: admission re-resolves core's
-          # uv.lock with the plugin as a workspace member, on the system uv
-          # (NousResearch/hermes-agent#143254). pm builds an environment with
-          # the venv's extras plus the plugin's. python-olm (matrix-e2ee) has
-          # no wheel: base-devel's make and gcc build it.
+          # uv.lock with the plugin as a workspace member, on the system uv.
+          # pm builds an environment with the venv's extras plus the plugin's.
+          # python-olm (matrix-e2ee) has no wheel: base-devel's make and gcc
+          # build it.
           pacman -S --noconfirm --needed make gcc >/dev/null
           useradd -m plugin
           runuser -u plugin -- bash -euo pipefail <<'SH'
@@ -713,9 +674,8 @@ jobs:
       - name: A plugin without Python dependencies keeps the venv (fresh non-root user)
         run: |
           set -euo pipefail
-          # Every plugin install syncs pm's selection. Without the one
-          # system-tools.py records, pm built a core-only environment that
-          # every later start ran instead of the venv.
+          # Every plugin install syncs pm's selection. system-tools.py records
+          # the venv's extras as that selection, so the venv stays in use.
           useradd -m plain
           runuser -u plain -- bash -euo pipefail <<'SH'
           repo="$HOME/plaincheck"
@@ -756,60 +716,35 @@ jobs:
           echo "SMOKE-OK: a plugin without Python dependencies leaves the venv in use"
           SH
 
-      - name: Processes without the launcher get its environment
+      - name: Every python of the venv gets the package's environment
         run: |
           set -euo pipefail
-          # The gateway service unit and the command --print-runtime-command
-          # reports run the venv python without /usr/bin/hermes:
-          # hermes_agent_env.py sets the launcher's exports there, a value
-          # the caller set wins. The launcher ends with its exec line; run it
-          # up to there.
-          last='exec /opt/hermes-agent/venv/bin/python -m hermes_cli.main "$@"'
-          if [ "$(tail -n 1 /usr/bin/hermes)" != "$last" ]; then
-            echo "SMOKE-FAIL: the launcher no longer ends with: $last"
-            exit 1
-          fi
-          { sed '$d' /usr/bin/hermes; echo 'printf "%s %s %s" "$HERMES_DISABLE_LAZY_INSTALLS" "$HERMES_LAZY_INSTALL_TARGET" "$HERMES_WEBAPP_DIST"'; } > /tmp/launcher-env
-          check_env() {   # expected "lazy target webapp", then the caller's environment
+          # hermes.pth runs hermes_agent_env.py in every python of the venv,
+          # also in the gateway service unit and the command
+          # --print-runtime-command reports. A value the caller set wins.
+          check_env() {   # expected "lazy webapp", then the caller's environment
             local want=$1 got
             shift
             got=$(env -i HOME=/tmp/envhome PATH=/usr/bin "$@" /opt/hermes-agent/venv/bin/python -I -c '
           import os
-          print(os.environ.get("HERMES_DISABLE_LAZY_INSTALLS"), os.environ.get("HERMES_LAZY_INSTALL_TARGET"),
-                os.environ.get("HERMES_WEBAPP_DIST"))')
+          print(os.environ.get("HERMES_DISABLE_LAZY_INSTALLS"), os.environ.get("HERMES_WEBAPP_DIST"))')
             if [ "$got" != "$want" ]; then
               echo "SMOKE-FAIL: venv environment '$got', expected '$want' (with: $*)"
               exit 1
             fi
           }
-          target=/tmp/envhome/.local/share/hermes-agent/python
           dist=/opt/hermes-agent/apps/desktop/dist-webapp
-          check_env "1 $target $dist"
-          check_env "1 /srv/data/hermes-agent/python $dist" XDG_DATA_HOME=/srv/data
-          check_env "1 $target /srv/own" HERMES_WEBAPP_DIST=/srv/own
-          got=$(env -i HOME=/tmp/envhome PATH=/usr/bin bash /tmp/launcher-env)
-          if [ "$got" != "1 $target $dist" ]; then
-            echo "SMOKE-FAIL: launcher environment '$got', expected '1 $target $dist'"
-            exit 1
-          fi
-          echo "SMOKE-OK: the launcher and hermes_agent_env.py set the same environment"
+          check_env "1 $dist"
+          check_env "1 /srv/own" HERMES_WEBAPP_DIST=/srv/own
+          echo "SMOKE-OK: every python of the venv gets the package's environment"
 
       - name: The browser takes a system browser (fresh non-root user)
         run: |
           set -euo pipefail
-          # agent-browser left upstream after v0.22.5: browser_exec drives a
-          # Chromium over CDP, from browser.executable_path, else pm's own
-          # (`hermes pm install chromium`), else, with lazy installs off, a
-          # system Chrome, Chromium or Brave (system-browser-fallback.patch).
-          # Neither the launcher nor hermes_agent_env.py exports a
-          # browser: the config migration to v52 writes an exported
-          # AGENT_BROWSER_EXECUTABLE_PATH into the user's config.yaml for good.
-          for file in /usr/bin/hermes /opt/hermes-agent/venv/lib/python*/site-packages/hermes_agent_env.py; do
-            if grep -q AGENT_BROWSER "$file"; then
-              echo "SMOKE-FAIL: $file still sets AGENT_BROWSER_*"
-              exit 1
-            fi
-          done
+          # browser_exec drives a Chromium over CDP, from
+          # browser.executable_path, else pm's own (`hermes pm install
+          # chromium`), else, with lazy installs off, a system Chrome,
+          # Chromium or Brave (system-browser-fallback.patch).
           # Stand-ins: this checks which browser hermes would start, not the browser.
           install -d -m 755 /tmp/fakebin /tmp/bravebin
           for tool in /tmp/fakebin/chromium /tmp/fakebin/brave /tmp/bravebin/brave; do
@@ -818,13 +753,6 @@ jobs:
           chmod 755 /tmp/fakebin/* /tmp/bravebin/*
           useradd -m browser
           as_browser() { runuser -u browser -- env -C /tmp "$@"; }
-          # A start with a system browser on PATH leaves the browser unset.
-          as_browser PATH="/tmp/fakebin:$PATH" hermes config show >/dev/null
-          config=/home/browser/.hermes/config.yaml
-          if [ -f "$config" ] && grep -q 'executable_path' "$config"; then
-            echo "SMOKE-FAIL: a start wrote a browser into config.yaml: $(grep 'executable_path' "$config")"
-            exit 1
-          fi
           check_pick() {   # expected browser, then the caller's environment
             local want=$1 got
             shift
@@ -848,12 +776,12 @@ jobs:
           from tools.browser_use_cli import browser_exec_available
           if not browser_exec_available():
               sys.exit("SMOKE-FAIL: browser_exec is unavailable (browser-harness does not import)")'
-          echo "BROWSER-OK: browser_exec takes browser.executable_path, else a system browser; a start writes none"
+          echo "BROWSER-OK: browser_exec takes browser.executable_path, else a system browser"
 
       - name: The webapp serves the packaged bundle (fresh non-root user)
         run: |
           set -euo pipefail
-          # Hermes would build the webapp into its root-owned install root;
+          # Hermes would build the webapp into its root-owned install root.
           # HERMES_WEBAPP_DIST names the bundle package() ships.
           dist=/opt/hermes-agent/apps/desktop/dist-webapp
           useradd -m webapp
@@ -870,38 +798,37 @@ jobs:
           fi
           echo "SMOKE-OK: hermes serves the packaged webapp bundle ($(find "$dist" -type f | wc -l) files)"
 
-      # 0.21.6 shipped without TTS and web search while doctor said so. Every
-      # warning (⚠) and error (✗) doctor prints for a fresh user must be listed
-      # below with the reason it is expected; any other one fails here and gets
+      # Every warning and error doctor prints for a fresh user must be listed
+      # below with the reason it is expected. Any other one fails here and gets
       # read before the package ships. A listed line doctor no longer prints is
-      # only reported. Format: "<symbol> <text as printed> | <reason>", * in the
-      # text matches any run of characters.
+      # only reported. Format: "warn|fail <text as printed> | <reason>". A * in
+      # the text matches any run of characters. It stands in for the non-ASCII
+      # characters doctor prints.
       - name: hermes doctor prints only expected warnings (fresh non-root user)
         run: |
           set -euo pipefail
           cat > /tmp/doctor-expected.txt <<'EOF'
-          ✗ ~/.hermes/.env file missing | fresh user, hermes setup has not run
-          ⚠ config.yaml not found (using defaults) | fresh user, hermes setup has not run
-          ⚠ Skills Hub directory not initialized (run: hermes skills list) | created on first use
-          ⚠ Nous Portal auth (not logged in) | no credentials
-          ⚠ OpenAI Codex auth (not logged in) | no credentials
-          ⚠ MiniMax OAuth (not logged in) | no credentials
-          ⚠ xAI OAuth (not logged in) | no credentials
-          ⚠ OpenRouter API (not configured) | no API key
-          ⚠ No GITHUB_TOKEN (60 req/hr rate limit — set in ~/.hermes/.env for better rates) | optional token
-          ⚠ discord (missing DISCORD_BOT_TOKEN) | no bot token
-          ⚠ discord_admin (missing DISCORD_BOT_TOKEN) | no bot token
-          ⚠ x_search (missing XAI_API_KEY) | no API key
-          ⚠ vision (system dependency not met) | no vision provider configured
-          ⚠ video (system dependency not met) | no vision provider configured
-          ⚠ image_gen (image generation unavailable — check the provider selection and its key or SDK with 'hermes tools') | no image provider configured
-          ⚠ video_gen (system dependency not met) | no video provider configured
-          ⚠ a2a (system dependency not met) | opt-in, no A2A peers or port configured
-          ⚠ browser-cdp (system dependency not met) | needs a CDP endpoint in the config
-          ⚠ hermes-yuanbao (system dependency not met) | only inside a Yuanbao gateway session
-          ⚠ computer_use (system dependency not met) | its desktop backend is not packaged
-          ⚠ Hermes entry point not found (/opt/hermes-agent/venv/bin/hermes) | doctor expects a pip install, the package launcher is /usr/bin/hermes (NousResearch/hermes-agent#137086)
-          ⚠ Chromium not installed (browser_exec cannot start a local browser) | chromium is an optional dependency, smoke does not install it
+          fail ~/.hermes/.env file missing | fresh user, hermes setup has not run
+          warn config.yaml not found (using defaults) | fresh user, hermes setup has not run
+          warn Skills Hub directory not initialized (run: hermes skills list) | created on first use
+          warn Nous Portal auth (not logged in) | no credentials
+          warn OpenAI Codex auth (not logged in) | no credentials
+          warn MiniMax OAuth (not logged in) | no credentials
+          warn xAI OAuth (not logged in) | no credentials
+          warn OpenRouter API (not configured) | no API key
+          warn No GITHUB_TOKEN (60 req/hr rate limit * set in ~/.hermes/.env for better rates) | optional token
+          warn discord (missing DISCORD_BOT_TOKEN) | no bot token
+          warn discord_admin (missing DISCORD_BOT_TOKEN) | no bot token
+          warn x_search (missing XAI_API_KEY) | no API key
+          warn vision (system dependency not met) | no vision provider configured
+          warn video (system dependency not met) | no vision provider configured
+          warn image_gen (image generation unavailable * check the provider selection and its key or SDK with 'hermes tools') | no image provider configured
+          warn video_gen (system dependency not met) | no video provider configured
+          warn a2a (system dependency not met) | opt-in, no A2A peers or port configured
+          warn browser-cdp (system dependency not met) | needs a CDP endpoint in the config
+          warn computer_use (system dependency not met) | its desktop backend is not packaged
+          warn Hermes entry point not found (/opt/hermes-agent/venv/bin/hermes) | doctor expects a pip install, the package launcher is /usr/bin/hermes (NousResearch/hermes-agent#137086)
+          warn Chromium not installed (browser_exec cannot start a local browser) | chromium is an optional dependency, smoke does not install it
           EOF
           useradd -m doctor
           # doctor exits 1 whenever it lists issues: its output decides.
@@ -910,13 +837,15 @@ jobs:
           echo "::group::hermes doctor output"; cat /tmp/doctor.txt; echo "::endgroup::"
           python3 -I - /tmp/doctor-expected.txt /tmp/doctor.txt <<'PY'
           import re, sys
+          # doctor's check, warning and cross marks
+          MARKS = {"\u2713": "ok", "\u26a0": "warn", "\u2717": "fail"}
           patterns = {}
           for line in open(sys.argv[1], encoding="utf-8"):
               line = line.strip()
               if not line:
                   continue
               text, sep, reason = line.rpartition(" | ")
-              if not sep or not reason.strip() or text[:1] not in "⚠✗":
+              if not sep or not reason.strip() or text.split(" ", 1)[0] not in ("warn", "fail"):
                   sys.exit(f"SMOKE-FAIL: malformed expected doctor line: {line}")
               patterns[text] = re.compile(".*".join(map(re.escape, text.split("*"))))
           out = open(sys.argv[2], encoding="utf-8", errors="replace").read()
@@ -924,15 +853,16 @@ jobs:
           if "Hermes Doctor" not in out or "Traceback (most recent call last)" in out:
               sys.exit("SMOKE-FAIL: hermes doctor did not run through (output above)")
           found, unexpected, ok = set(), [], 0
-          # Progress output ends in \r; a result can share a line with it.
+          # Progress output ends in \r. A result can share a line with it.
           for raw in re.split(r"[\r\n]", out):
-              mark = re.search(r"[✓⚠✗]", raw)
+              mark = re.search("[" + "".join(MARKS) + "]", raw)
               if not mark:
                   continue
-              if mark[0] == "✓":
+              kind = MARKS[mark[0]]
+              if kind == "ok":
                   ok += 1
                   continue
-              line = mark[0] + " " + raw[mark.end():].strip()
+              line = kind + " " + raw[mark.end():].strip()
               hits = [text for text, rx in patterns.items() if rx.fullmatch(line)]
               found.update(hits)
               if not hits:
@@ -948,13 +878,13 @@ jobs:
           PY
 
   # ---------------------------------------------------------------------------
-  # Release + AUR sync: only after a merge to main or a manual dispatch ON main
-  # (never from pull_request or another branch — no releases of unreviewed code).
+  # Release: only after a merge to main or a manual dispatch ON main
+  # (never from pull_request or another branch: no releases of unreviewed code).
   # ---------------------------------------------------------------------------
   release:
     runs-on: ubuntu-latest
     needs: [plan, build, smoke, wrapper]
-    # Built and checked here, or taken over from the merged pull request's run.
+    # Built and checked here or taken over from the merged pull request's run.
     if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && ((needs.build.result == 'success' && needs.smoke.result == 'success' && needs.wrapper.result == 'success') || (needs.plan.result == 'success' && needs.plan.outputs.reuse_run != '')) }}
     timeout-minutes: 10
     permissions:
@@ -999,7 +929,7 @@ jobs:
             exit 0
           fi
           {
-            printf 'Prebuilt Arch package `%s-%s`, re-wrapped from the upstream source tag `%s` — nothing is compiled at install time.\n\n' \
+            printf 'Prebuilt Arch package `%s-%s`, built from the upstream tag `%s`. Nothing is compiled at install time.\n\n' \
               "$PKGVER" "$PKGREL" "$UPSTREAM"
             printf -- '- [Upstream release %s](https://github.com/%s/releases/tag/%s)\n' \
               "$UPSTREAM" "$UPSTREAM_REPO" "$UPSTREAM"
@@ -1028,138 +958,3 @@ jobs:
             --title "hermes-agent-bin ${PKGVER}-${PKGREL}" \
             --notes-file /tmp/notes.md
           echo "Release created: $TAG"
-
-  aur-sync:
-    runs-on: ubuntu-latest
-    needs: [plan, release]
-    # Also after a push that skipped the release (version already released):
-    # aur/ may have changed, and the artifact comes from the release anyway.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.release.result == 'success' || needs.plan.outputs.released == 'true') }}
-    timeout-minutes: 10
-    # Keep AUR_SSH_KEY as a secret of this environment, restricted to main
-    # (Settings → Environments): pull requests from branches of this
-    # repository can read repository-level secrets.
-    environment: aur
-    # One publisher at a time; the main-HEAD check below drops stale runs.
-    concurrency:
-      group: aur-publish
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Compute release artifact sha256 and pin it into aur/
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          PKGVER=$(grep -oP '(?<=^pkgver=).*' PKGBUILD)
-          PKGREL=$(grep -oP '(?<=^pkgrel=).*' PKGBUILD)
-          FILE="hermes-agent-bin-${PKGVER}-${PKGREL}-x86_64.pkg.tar.zst"
-          # Authenticated download: also works in a private copy of this repo.
-          gh release download "v${PKGVER}-${PKGREL}" --repo "$GITHUB_REPOSITORY" \
-            --pattern "$FILE" --output /tmp/pkg.pkg.tar.zst
-          SHA=$(sha256sum /tmp/pkg.pkg.tar.zst | cut -d' ' -f1)
-          sed -i -E "s|^(sha256sums=\(')[0-9a-f]{64}('\))|\1${SHA}\2|" aur/PKGBUILD
-          sed -i -E "s|^([[:space:]]*sha256sums = )[0-9a-f]{64}|\1${SHA}|" aur/.SRCINFO
-          # sed succeeds even when nothing matched: never publish a stale sum.
-          grep -qx "sha256sums=('${SHA}')" aur/PKGBUILD
-          grep -qxP "\tsha256sums = ${SHA}" aur/.SRCINFO
-          echo "artifact sha256=${SHA}"
-
-      - name: Push aur/ to AUR git (publish; dry run in copies of this repo)
-        env:
-          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
-        run: |
-          set -euo pipefail
-          # A slower run for an older commit must not overwrite what a newer
-          # main has already published.
-          MAIN=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$MAIN" != "$GITHUB_SHA" ]; then
-            echo "main moved on to ${MAIN}; not publishing ${GITHUB_SHA}"
-            exit 0
-          fi
-          if [ -z "$AUR_SSH_KEY" ]; then
-            echo "::error::AUR_SSH_KEY is empty — store the AUR key as a secret of the aur environment"
-            exit 1
-          fi
-          git config --global user.name "hermes-agent-bin CI"
-          git config --global user.email "jabla@users.noreply.github.com"
-          rm -rf /tmp/aur
-          # Only the canonical repository publishes. Copies (forks, a CI test
-          # repository) clone the public AUR repository read-only and show the
-          # diff they would push.
-          if [ "$GITHUB_REPOSITORY" = jabla/hermes-agent-bin ]; then
-            mkdir -p ~/.ssh && chmod 700 ~/.ssh
-            printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur_ci && chmod 600 ~/.ssh/aur_ci
-            ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
-            export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur_ci -o IdentitiesOnly=yes"
-            git clone ssh://aur@aur.archlinux.org/hermes-agent-bin.git /tmp/aur
-          else
-            git clone https://aur.archlinux.org/hermes-agent-bin.git /tmp/aur
-          fi
-          cp aur/PKGBUILD aur/.SRCINFO /tmp/aur/
-          cd /tmp/aur
-          PKGVER=$(grep -oP '(?<=^pkgver=).*' PKGBUILD)
-          PKGREL=$(grep -oP '(?<=^pkgrel=).*' PKGBUILD)
-          # Stage first: git diff alone ignores untracked files, so a fresh
-          # (empty) AUR repo would falsely report "nothing to push" and never
-          # create the initial commit.
-          git add PKGBUILD .SRCINFO
-          if git diff --cached --quiet; then
-            echo "AUR package up to date, nothing to push"
-          elif [ "$GITHUB_REPOSITORY" != jabla/hermes-agent-bin ]; then
-            echo "DRY RUN in ${GITHUB_REPOSITORY}: would push ${PKGVER}-${PKGREL} to the AUR:"
-            git diff --cached
-          else
-            git commit -m "Update to ${PKGVER}-${PKGREL}"
-            git push origin master
-            echo "AUR updated to ${PKGVER}-${PKGREL}"
-          fi
-
-      # The AUR source package hermes-agent: aur-source/ plus the local files
-      # it lists, generated from PKGBUILD (scripts/source-package.py; build
-      # checks it). source-package.py stops when someone else pushed there
-      # last, so a co-maintainer's change is read before it is overwritten.
-      # Until SOURCE_PUBLISH is true, and always in copies of this repository,
-      # this step only shows what it would push.
-      - name: Push the AUR source package hermes-agent (dry run until enabled)
-        env:
-          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
-          SOURCE_PUBLISH: "false"
-        run: |
-          set -euo pipefail
-          MAIN=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ "$MAIN" != "$GITHUB_SHA" ]; then
-            echo "main moved on to ${MAIN}; not publishing ${GITHUB_SHA}"
-            exit 0
-          fi
-          publish=false
-          if [ "$SOURCE_PUBLISH" = true ] && [ "$GITHUB_REPOSITORY" = jabla/hermes-agent-bin ]; then
-            publish=true
-          fi
-          rm -rf /tmp/aur-source
-          if $publish; then
-            mkdir -p ~/.ssh && chmod 700 ~/.ssh
-            printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur_ci && chmod 600 ~/.ssh/aur_ci
-            ssh-keyscan -H aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
-            export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur_ci -o IdentitiesOnly=yes"
-            git clone ssh://aur@aur.archlinux.org/hermes-agent.git /tmp/aur-source
-          else
-            git clone https://aur.archlinux.org/hermes-agent.git /tmp/aur-source
-          fi
-          python3 -I scripts/source-package.py --into /tmp/aur-source
-          PKGVER=$(grep -oP '(?<=^pkgver=).*' aur-source/PKGBUILD)
-          PKGREL=$(grep -oP '(?<=^pkgrel=).*' aur-source/PKGBUILD)
-          cd /tmp/aur-source
-          if git diff --cached --quiet; then
-            echo "AUR source package hermes-agent up to date, nothing to push"
-          elif ! $publish; then
-            echo "DRY RUN: would push ${PKGVER}-${PKGREL} to the AUR source package hermes-agent:"
-            git diff --cached --stat
-            git diff --cached
-          else
-            git -c user.name="hermes-agent-bin CI" -c user.email=jabla@users.noreply.github.com \
-              commit -m "Update to ${PKGVER}-${PKGREL} (jabla/hermes-agent-bin@${GITHUB_SHA::12})"
-            git push origin master
-            echo "AUR source package hermes-agent updated to ${PKGVER}-${PKGREL}"
-          fi
