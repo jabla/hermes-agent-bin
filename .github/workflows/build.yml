@@ -798,6 +798,45 @@ jobs:
           fi
           echo "SMOKE-OK: hermes serves the packaged webapp bundle ($(find "$dist" -type f | wc -l) files)"
 
+      - name: hermes desktop starts the desktop package (fresh non-root user)
+        run: |
+          set -euo pipefail
+          # Upstream would build the app inside the root-owned tree.
+          # packaged-desktop-launch.patch starts /usr/bin/hermes-desktop of the
+          # desktop package instead. A stand-in records how it was started.
+          useradd -m desk
+          as_desk() { runuser -u desk -- env -C /tmp hermes "$@"; }
+          rc=0
+          out=$(as_desk desktop 2>&1) || rc=$?
+          if [ "$rc" != 1 ] || [[ "$out" != *hermes-agent-desktop-bin* ]]; then
+            echo "SMOKE-FAIL: hermes desktop without the desktop package exited $rc: $out"
+            exit 1
+          fi
+          printf '#!/bin/sh\necho "cwd=$PWD dir=$HERMES_DESKTOP_CWD args=$*" > /tmp/desk.out\n' > /usr/bin/hermes-desktop
+          chmod 755 /usr/bin/hermes-desktop
+          rc=0
+          out=$(as_desk desktop --build-only 2>&1) || rc=$?
+          if [ "$rc" != 2 ]; then
+            echo "SMOKE-FAIL: hermes desktop --build-only exited $rc, expected 2: $out"
+            exit 1
+          fi
+          if ! out=$(as_desk desktop 2>&1); then
+            echo "SMOKE-FAIL: hermes desktop failed: $out"
+            exit 1
+          fi
+          for _ in $(seq 50); do
+            [ -s /tmp/desk.out ] && break
+            sleep 0.2
+          done
+          got=$(cat /tmp/desk.out 2>/dev/null || true)
+          rm -f /usr/bin/hermes-desktop /tmp/desk.out
+          want="cwd=/usr/bin dir=/tmp args="
+          if [ "$got" != "$want" ]; then
+            echo "SMOKE-FAIL: the desktop launcher ran as '$got', expected '$want'"
+            exit 1
+          fi
+          echo "SMOKE-OK: hermes desktop starts the desktop package's launcher"
+
       # Every warning and error doctor prints for a fresh user must be listed
       # below with the reason it is expected. Any other one fails here and gets
       # read before the package ships. A listed line doctor no longer prints is

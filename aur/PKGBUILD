@@ -5,7 +5,7 @@
 # package. This PKGBUILD only re-wraps it. Nothing is compiled here.
 pkgname=hermes-agent-bin
 pkgver=1.0.4
-pkgrel=1
+pkgrel=2
 pkgdesc="Locally-run AI agent with tool use, web browsing, and automation (prebuilt binary, CI-built)"
 arch=('x86_64')
 url='https://github.com/NousResearch/hermes-agent'
@@ -22,6 +22,7 @@ optdepends=(
   'chromium: system browser for browser_exec (browser.executable_path)'
   'google-chrome: system browser for browser_exec (browser.executable_path, AUR)'
   'brave-bin: system browser for browser_exec (browser.executable_path, AUR)'
+  'hermes-agent-desktop-bin: Hermes Desktop for `hermes desktop` (AUR)'
 )
 conflicts=('hermes-agent')
 provides=("hermes-agent=${pkgver}")
