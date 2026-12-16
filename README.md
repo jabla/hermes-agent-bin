@@ -35,7 +35,7 @@ hermes webapp
 
 ### Desktop app
 
-`hermes desktop` starts Hermes Desktop from [hermes-agent-desktop-bin](https://aur.archlinux.org/packages/hermes-agent-desktop-bin) or [hermes-agent-desktop](https://aur.archlinux.org/packages/hermes-agent-desktop). Install one of them first.
+`hermes desktop` starts Hermes Desktop once [hermes-agent-desktop-bin](https://aur.archlinux.org/packages/hermes-agent-desktop-bin) or [hermes-agent-desktop](https://aur.archlinux.org/packages/hermes-agent-desktop) is installed.
 
 ## Troubleshooting
 
@@ -53,6 +53,7 @@ Run hermes as your own user to keep the tree clean.
 - `release-date-from-stamp.patch`: `hermes --version` and the banners show the release's date (upstream [#135223](https://github.com/NousResearch/hermes-agent/pull/135223)).
 - `system-browser-fallback.patch`: the browser tools fall back to a system browser (see [Browser tools](#browser-tools)).
 - `packaged-desktop-launch.patch`: `hermes desktop` starts the installed desktop app instead of building one (see [Desktop app](#desktop-app)).
+- `gateway-unit-identity.patch`: Hermes Desktop starts a stopped or restarting gateway service instead of failing with `service_identity_unverified`.
 - Hermes' tool store links the system's `node`, `npm`, `ffmpeg`, `ripgrep`, `python` and `uv` from the package's dependencies instead of downloading them. Processes Hermes starts get this node and npm first on `PATH`, ahead of nvm or volta, as upstream does with its downloaded tools.
 
 ## Bugs
