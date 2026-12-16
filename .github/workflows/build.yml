@@ -588,6 +588,22 @@ jobs:
           if f'ExecStart="{venv_python}"' not in unit:
               exec_start = [line for line in unit.splitlines() if line.startswith("ExecStart=")]
               problems.append(f"gateway unit: {exec_start[:1]}")
+          # Desktop starts a stopped gateway only through a unit that passes
+          # Hermes' identity check, which reads ExecStart as `systemctl show`
+          # prints it: unquoted (gateway-unit-identity.patch).
+          import shlex
+          from hermes_cli.gateway_runtime_service_identity import SYSTEMD_IDENTITY_PROPERTIES, verify_systemd
+          from hermes_constants import get_hermes_home
+          lines = unit.splitlines()
+          argv = shlex.split(next(l for l in lines if l.startswith("ExecStart="))[len("ExecStart="):])
+          env = [shlex.split(l[len("Environment="):])[0] for l in lines if l.startswith("Environment=")]
+          props = dict.fromkeys(SYSTEMD_IDENTITY_PROPERTIES, "")
+          props.update(DynamicUser="no", Environment=" ".join(env),
+                       ExecStart=f"{{ path={argv[0]} ; argv[]={' '.join(argv)} ; ignore_errors=no ; start_time=[n/a] }}")
+          try:
+              verify_systemd(props, "", Path(get_hermes_home()), system=False)
+          except ValueError as exc:
+              problems.append(f"gateway unit fails the identity check: {getattr(exc, 'check', exc)}")
           node = _tui_node_bin("node")
           if not node.startswith(store) or os.path.realpath(node) != os.path.realpath("/usr/bin/node"):
               problems.append(f"TUI node is {node}")
@@ -618,7 +634,7 @@ jobs:
               problems.append("pm finds the venv out of sync with its recorded selection")
           if problems:
               sys.exit("SMOKE-FAIL: " + "; ".join(problems))
-          print(f"SYSTEM-TOOLS-OK: node {node}, npx/uvx run, children, cron and unit on the venv, extras installed, venv current")
+          print(f"SYSTEM-TOOLS-OK: node {node}, npx/uvx run, children, cron and unit on the venv, unit verified, extras installed, venv current")
           PY
 
       - name: A plugin with Python dependencies is admitted (fresh non-root user)
@@ -930,8 +946,6 @@ jobs:
       contents: write
       # The package of another run.
       actions: read
-    env:
-      BUILD_RUN: ${{ needs.plan.outputs.reuse_run || github.run_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -960,36 +974,14 @@ jobs:
           PKGVER=$(grep -oP '(?<=^pkgver=).*' PKGBUILD)
           PKGREL=$(grep -oP '(?<=^pkgrel=).*' PKGBUILD)
           UPSTREAM=$(grep -oP '(?<=^_pkgver_tag=).*' PKGBUILD)
-          UPSTREAM_COMMIT=$(grep -oP '(?<=^_commit=).*' PKGBUILD)
           TAG="v${PKGVER}-${PKGREL}"
           FILE=$(ls pkg/*.pkg.tar.zst)
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists, skipping"
             exit 0
           fi
-          {
-            printf 'Prebuilt Arch package `%s-%s`, built from the upstream tag `%s`. Nothing is compiled at install time.\n\n' \
-              "$PKGVER" "$PKGREL" "$UPSTREAM"
-            printf -- '- [Upstream release %s](https://github.com/%s/releases/tag/%s)\n' \
-              "$UPSTREAM" "$UPSTREAM_REPO" "$UPSTREAM"
-            # Changes since the upstream tag of the last release here, skipped
-            # upstream versions included. Best effort: prints a generic link
-            # on any error and never fails the release.
-            python3 -I scripts/upstream-range.py "$GITHUB_REPOSITORY" "$TAG" "$UPSTREAM_REPO" "$UPSTREAM" \
-              || printf -- '- [Upstream changes](https://github.com/%s/releases)\n' "$UPSTREAM_REPO"
-            # Every source patch of PKGBUILD, linked at the built commit.
-            patches=$(sed -nE "s/^  '([^'/]+\.patch)'$/\1/p" PKGBUILD)
-            if [ -n "$patches" ]; then
-              printf -- '\nPatched upstream source:\n'
-              for patch in $patches; do
-                printf -- '- [%s](https://github.com/%s/blob/%s/%s)\n' \
-                  "$patch" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$patch"
-              done
-            fi
-            printf -- '\nUpstream commit: `%s`\nArtifact sha256: `%s`\nBuilt and smoke-tested in: %s/%s/actions/runs/%s\n' \
-              "$UPSTREAM_COMMIT" "$(sha256sum "$FILE" | cut -d' ' -f1)" \
-              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$BUILD_RUN"
-          } > /tmp/notes.md
+          printf 'Prebuilt Arch package from the upstream tag [`%s`](https://github.com/%s/releases/tag/%s).\n' \
+            "$UPSTREAM" "$UPSTREAM_REPO" "$UPSTREAM" > /tmp/notes.md
           cat /tmp/notes.md
           # --target: tag the commit that was built, not whatever main is now.
           gh release create "$TAG" "$FILE" \
