@@ -56,6 +56,14 @@ Run hermes as your own user to keep the tree clean.
 - `gateway-unit-identity.patch`: Hermes Desktop starts a stopped or restarting gateway service instead of failing with `service_identity_unverified`.
 - Hermes' tool store links the system's `node`, `npm`, `ffmpeg`, `ripgrep`, `python` and `uv` from the package's dependencies instead of downloading them. Processes Hermes starts get this node and npm first on `PATH`, ahead of nvm or volta, as upstream does with its downloaded tools.
 
+## Verify the download
+
+Releases since 1.0.6-1 have a [build attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations). With the [GitHub CLI](https://cli.github.com) you can check that a downloaded file comes from this repository's CI, here in yay's cache:
+
+```bash
+gh attestation verify ~/.cache/yay/hermes-agent-bin/hermes-agent-bin-1.0.6-1-prebuilt.tar.zst -R jabla/hermes-agent-bin
+```
+
 ## Bugs
 
 Packaging problems: open an issue here. Bugs in Hermes itself: [upstream](https://github.com/NousResearch/hermes-agent/issues).
