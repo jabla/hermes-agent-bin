@@ -39,6 +39,9 @@ vulnerabilities there.
 - `hermes-agent-desktop-bin`'s smoke job installs a pinned release artifact of
   this repository (version and sha256 hard-coded there, verified before
   install).
+- `release` attests the package before it publishes it. The attestation names
+  the release run. If a pull request's run built the package, the `plan` log
+  names that run.
 - `main` is protected: pull requests required, `build`, `smoke` and
   `wrapper` checks mandatory, force-push blocked.
 
