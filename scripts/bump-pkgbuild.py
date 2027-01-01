@@ -184,7 +184,7 @@ def upstream_extras(tag: str) -> dict[str, list[str]]:
 
 def requirement_names(reqs: list[str]) -> set[str]:
     """Package names only: version bumps are uv.lock's business, while a new
-    package can need a system library (python-olm needs cmake)."""
+    package can need a system library or a build tool."""
     return {re.split(r"[\s<>=!~;\[(@]", req.strip(), maxsplit=1)[0].lower().replace("_", "-")
             for req in reqs if not SELF_REF_RE.match(req.strip())}
 
