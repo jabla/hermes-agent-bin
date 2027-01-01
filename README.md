@@ -50,11 +50,10 @@ Run hermes as your own user to keep the tree clean.
 ## What differs from upstream
 
 - `keep-venv-interpreter.patch`: processes Hermes starts (cron scripts, the gateway service) run on the package's venv, not on a Python from Hermes' tool store.
-- `release-date-from-stamp.patch`: `hermes --version` and the banners show the release's date (upstream [#135223](https://github.com/NousResearch/hermes-agent/pull/135223)).
 - `system-browser-fallback.patch`: the browser tools fall back to a system browser (see [Browser tools](#browser-tools)).
 - `packaged-desktop-launch.patch`: `hermes desktop` starts the installed desktop app instead of building one (see [Desktop app](#desktop-app)).
 - `gateway-unit-identity.patch`: Hermes Desktop starts a stopped or restarting gateway service instead of failing with `service_identity_unverified`.
-- Hermes' tool store links the system's `node`, `npm`, `ffmpeg`, `ripgrep`, `python` and `uv` from the package's dependencies instead of downloading them. Processes Hermes starts get this node and npm first on `PATH`, ahead of nvm or volta, as upstream does with its downloaded tools.
+- Hermes' tool store links the system's `node`, `npm`, `ffmpeg`, `ripgrep`, `python` and `uv` from the package's dependencies instead of downloading them. The package ships `hermes-asr`, the engine for local speech-to-text. Processes Hermes starts get this node and npm first on `PATH`, ahead of nvm or volta, as upstream does with its downloaded tools.
 
 ## Verify the download
 

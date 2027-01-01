@@ -431,8 +431,7 @@ jobs:
             echo "SMOKE-FAIL: the stamp dates upstream ${COMMIT:0:8} at $stamped, GitHub at $committed"
             exit 1
           fi
-          # The date is the stamp's commitDate (release-date-from-stamp.patch),
-          # not upstream's stale literal.
+          # The date is the stamp's commitDate.
           date=$("$py" -c 'import datetime as d, json; t = d.datetime.fromtimestamp(json.load(open("/opt/hermes-agent/install-stamp.json"))["commitDate"], d.UTC); print(f"{t.year}.{t.month}.{t.day}")')
           case "$version" in
             "Hermes Agent v${pkgver} (${date}) "*"upstream ${COMMIT:0:8}"*) ;;
@@ -616,6 +615,13 @@ jobs:
                                    env={**os.environ, "PATH": os.pathsep.join([*launcher[1], os.environ["PATH"]])})
               if run.returncode != 0:
                   problems.append(f"MCP {command} --version failed: {run.stderr.strip()[:200]}")
+          # Local speech-to-text runs on the engine in the package's store.
+          from speech.transcription.tinyasr import engine_path
+          engine = engine_path()
+          if engine is None or not str(engine).startswith(store):
+              problems.append(f"speech engine is {engine}")
+          elif subprocess.run([str(engine), "--version"], capture_output=True).returncode != 0:
+              problems.append("the speech engine does not run")
           # Lazy installs are off, so an extra missing here stays missing for
           # users: pm must find each one installed, as the TTS, web search,
           # provider and gateway code asks for it.
@@ -643,9 +649,6 @@ jobs:
           # A dependency outside the venv: admission re-resolves core's
           # uv.lock with the plugin as a workspace member, on the system uv.
           # pm builds an environment with the venv's extras plus the plugin's.
-          # python-olm (matrix-e2ee) has no wheel: base-devel's make and gcc
-          # build it.
-          pacman -S --noconfirm --needed make gcc >/dev/null
           useradd -m plugin
           runuser -u plugin -- bash -euo pipefail <<'SH'
           dir="$HOME/.hermes/plugins/depcheck"
@@ -679,7 +682,7 @@ jobs:
             exit 1
           fi
           # The gateway unit's bootstrap selects that environment.
-          if ! out=$(/opt/hermes-agent/venv/bin/python -I -c 'import sys; sys.path.insert(0, "/opt/hermes-agent"); import hermes_bootstrap, inflection, anthropic, edge_tts, ddgs, keyring, lark_oapi, mautrix, olm, telegram' 2>&1); then
+          if ! out=$(/opt/hermes-agent/venv/bin/python -I -c 'import sys; sys.path.insert(0, "/opt/hermes-agent"); import hermes_bootstrap, inflection, anthropic, edge_tts, ddgs, keyring, lark_oapi, mautrix, vodozemac, telegram' 2>&1); then
             printf '%s\n' "$out" | tail -n 5
             echo "SMOKE-FAIL: the environment built for depcheck lacks its dependency or the venv's extras"
             exit 1
